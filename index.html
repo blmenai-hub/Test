@@ -1,0 +1,791 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Test</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="topbar">
+  <span id="brand" class="brand">Test</span>
+  <span class="topright">
+    <span id="groupChip" class="badge hidden"></span>
+    <span id="whoBar" class="muted"></span>
+  </span>
+</header>
+
+<main>
+
+  <!-- Screen: join (the only screen that is a card in the middle) -->
+  <section id="screen-join" class="wrap hidden">
+    <div class="card">
+      <h1>Join the test</h1>
+      <p id="joinInfo" class="muted hidden"></p>
+      <p class="muted">Choose your group, enter its password (shown on the board), then your name.</p>
+      <div class="field">
+        <label for="group">Group</label>
+        <select id="group">
+          <option value="">Choose your group</option>
+          <option value="G1">G1</option>
+          <option value="G2">G2</option>
+          <option value="G3">G3</option>
+        </select>
+      </div>
+      <div class="field"><label for="pw">Group password</label><input id="pw" type="password" autocomplete="off"></div>
+      <div class="field"><label for="first">First name</label><input id="first" type="text" autocomplete="off"></div>
+      <div class="field"><label for="last">Last name</label><input id="last" type="text" autocomplete="off"></div>
+      <button id="joinBtn" class="btn primary block">Join</button>
+      <p id="joinError" class="error" role="alert" style="margin-top:12px"></p>
+    </div>
+  </section>
+
+  <!-- Screen: waiting room. Whole page: the schema to copy, and the test sheet. -->
+  <section id="screen-wait" class="page hidden">
+    <h1 class="pagetitle">Welcome, <span id="who"></span></h1>
+    <div id="waitBox" class="waitbox off">
+      <p id="waitMsg" class="waitmsg">Click <b>Enter fullscreen</b> to get ready.</p>
+      <div class="waitrow">
+        <span id="fsState" class="badge bad">Fullscreen: OFF</span>
+        <button id="fsBtn" class="btn primary" type="button">Enter fullscreen</button>
+      </div>
+    </div>
+
+    <div id="waitGrid" class="waitgrid">
+      <!-- The database schema of this group's test -->
+      <div id="schemaCard" class="card hidden">
+        <div class="schemahead">
+          <h2>Database schema <span id="schemaGroup" class="badge"></span></h2>
+          <span class="tools">
+            <button class="btn mini zoom" data-zoom="-1" type="button" aria-label="Smaller text">A&minus;</button>
+            <button class="btn mini zoom" data-zoom="1" type="button" aria-label="Larger text">A+</button>
+          </span>
+        </div>
+        <p class="copyhint"><b>Copy this schema on your scratch paper now.</b> You can open it again during the test with the Schema button.</p>
+        <pre id="schemaWait" class="schema"></pre>
+      </div>
+
+      <!-- The test sheet: what is on the paper version, read from the Settings tab -->
+      <div id="infoCard" class="card sheet hidden">
+        <div class="sheet-head">
+          <p id="infoUni"></p>
+          <p id="infoFac"></p>
+        </div>
+        <h2 id="infoCourse" class="sheet-title"></h2>
+        <p id="infoTitle" class="sheet-sub"></p>
+        <div class="chips">
+          <span id="chipQ" class="chip"></span>
+          <span id="chipT" class="chip"></span>
+          <span id="chipP" class="chip"></span>
+        </div>
+        <h3 class="sheet-h">Instructions</h3>
+        <ul id="infoList" class="rules"></ul>
+      </div>
+    </div>
+    <p id="schemaMsg" class="muted small"></p>
+    <p id="net" class="muted small">Connecting...</p>
+  </section>
+
+  <!-- Screen: countdown -->
+  <section id="screen-countdown" class="fullpanel go hidden">
+    <div class="inner">
+      <p class="muted">The test starts in</p>
+      <div id="count" class="big"></div>
+      <p class="muted">Get ready.</p>
+    </div>
+  </section>
+
+  <!-- Screen: loading the questions -->
+  <section id="screen-load" class="fullpanel go hidden">
+    <div class="inner">
+      <h1>Loading your questions...</h1>
+      <p id="loadMsg" class="muted">One moment.</p>
+    </div>
+  </section>
+
+  <!-- Screen: the test -->
+  <section id="screen-test" class="page hidden">
+    <div class="testbar">
+      <div class="row">
+        <span id="qCount" class="qcount"></span>
+        <span class="spacer"></span>
+        <button id="schemaBtn" class="btn mini hidden" type="button" aria-expanded="false">Schema</button>
+        <span id="timer" class="pill">--:--</span>
+      </div>
+      <div class="progress"><span id="progressFill"></span></div>
+    </div>
+
+    <div id="testLayout" class="testlayout">
+      <div class="testmain">
+        <div class="card question">
+          <div id="qText" class="qtext"></div>
+          <div id="options" role="group" aria-label="Answers"></div>
+          <p class="hint">Tick every correct answer: there may be one or several. Keys: A to E (or 1 to 5) tick or untick, N next question, P previous question, S schema.</p>
+        </div>
+
+        <div class="navrow">
+          <button id="prevBtn" class="btn" type="button">Previous</button>
+          <button id="nextBtn" class="btn" type="button">Next</button>
+          <span class="spacer"></span>
+          <button id="submitBtn" class="btn primary" type="button">Submit test</button>
+        </div>
+
+        <div class="card">
+          <h2>Your questions</h2>
+          <div id="grid" class="grid"></div>
+          <div class="legend"><span>Green = answered</span><span>Outline = this question</span></div>
+        </div>
+      </div>
+
+      <aside id="schemaPanel" class="schemapanel hidden" aria-label="Database schema">
+        <div class="schemahead">
+          <h2>Schema <span id="schemaGroup2" class="badge"></span></h2>
+          <span class="tools">
+            <button class="btn mini zoom" data-zoom="-1" type="button" aria-label="Smaller text">A&minus;</button>
+            <button class="btn mini zoom" data-zoom="1" type="button" aria-label="Larger text">A+</button>
+            <button id="schemaClose" class="btn mini" type="button">Close</button>
+          </span>
+        </div>
+        <pre id="schemaTest" class="schema"></pre>
+      </aside>
+    </div>
+  </section>
+
+  <!-- Screen: locked -->
+  <section id="screen-locked" class="fullpanel warn hidden">
+    <div class="inner">
+      <div class="icon">!</div>
+      <h1 id="lockedTitle">Your test is locked</h1>
+      <p id="lockedText">You left the test page. Raise your hand and wait for your teacher. Do not close this page.</p>
+      <p id="resumeBox" class="hidden">
+        <button id="resumeBtn" class="btn primary" type="button">Continue in fullscreen</button>
+      </p>
+      <p id="resumeMsg" class="error"></p>
+    </div>
+  </section>
+
+  <!-- Screen: finished, waiting for the grade -->
+  <section id="screen-done" class="fullpanel ok hidden">
+    <div class="inner">
+      <div class="icon ok">&#10003;</div>
+      <h1>Your test is finished</h1>
+      <p id="doneNote" class="muted"></p>
+      <p>Please wait. Your grade will appear here when your teacher releases the results.</p>
+    </div>
+  </section>
+
+  <!-- Screen: your grade -->
+  <section id="screen-result" class="fullpanel ok hidden">
+    <div class="inner">
+      <p class="muted">Your grade</p>
+      <div id="resultScore" class="score"></div>
+      <p id="resultPct" class="muted" style="font-size:1.2rem"></p>
+      <p id="resultNote" class="notice hidden"></p>
+    </div>
+  </section>
+
+</main>
+
+<!-- The "are you sure?" box. Built into the page: browser pop-ups would count as leaving the page. -->
+<div id="modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+  <div class="card">
+    <h2 id="modalTitle">Submit your test?</h2>
+    <p id="modalText"></p>
+    <div class="actions">
+      <button id="modalCancel" class="btn" type="button">Keep working</button>
+      <button id="modalOk" class="btn primary" type="button">Submit now</button>
+    </div>
+  </div>
+</div>
+
+<script src="config.js"></script>
+<script src="common.js"></script>
+<script>
+const LETTERS = ["A", "B", "C", "D", "E"];
+const SCREENS = ["join", "wait", "countdown", "load", "test", "locked", "done", "result"];
+
+// ---- What this page knows ----
+let token = store.get("token");                // survives a refresh, not a closed tab
+let server = { startAt: 0, endAt: 0, released: false, locked: false, submitted: false, result: null };
+let ready = false;                             // true after the first answer from the server
+let paper = null;                              // my questions: [{ text, options }]
+let answers = [];                              // answers[i] = bit mask of the ticked options (bit 0 = first option shown), or null
+let cur = 0;                                   // the question on screen
+let seq = 0;                                   // numbers my saves, so a late one cannot overwrite a newer one
+let loadingPaper = false, submittedLocal = false, testActive = false;
+let lockedLocal = false, lockConfirmed = false, lockConfirmedAt = 0, canResume = false;
+let saveTimer = null, saving = false, dirty = false, pollTimer = null, exitedFs = false;
+let info = null;                               // the test details (course, points, instructions) from the Settings tab
+let joining = false;                           // true while the Join request is on its way
+let schemaText = "", schemaGroup = "", schemaLoaded = false, loadingSchema = false;
+let schemaOpen = false, schemaZoom = 1;        // the schema side panel, and the A- / A+ zoom (1 = the longest line just fits)
+
+function show(name) {
+  SCREENS.forEach(s => $("screen-" + s).classList.toggle("hidden", s !== name));
+  fitSchema();
+}
+
+// ============================================================
+// 0. SHOWING TEXT: ordinary sentences, or code
+// A question may hold several paragraphs (separated by a blank line).
+// A paragraph with several lines, or one that starts like an SQL statement, is shown as code.
+// Everything is written with textContent: text is never read as HTML.
+// ============================================================
+const SQL_START = /^(SELECT|INSERT|UPDATE|DELETE|CREATE|ALTER|DROP|WITH|FROM|WHERE|SET|VALUES|BEGIN|COMMIT|ROLLBACK|CALL|GRANT|REVOKE|EXPLAIN|DECLARE|RETURN)\b/;
+const isCode = text => text.indexOf("\n") >= 0 || SQL_START.test(text.trim());
+
+function fillQuestion(el, number, text) {
+  el.textContent = "";
+  let first = true;
+  String(text).split(/\n[ \t]*\n/).forEach(part => {
+    const p = part.replace(/^\n+|\n+$/g, "");
+    if (!p.trim()) return;
+    const code = isCode(p);
+    const node = document.createElement(code ? "pre" : "p");
+    node.className = code ? "code" : "prose";
+    if (first) {
+      const label = document.createElement(code ? "p" : "b");
+      label.textContent = number + ". ";
+      if (code) { label.className = "prose"; el.appendChild(label); } else node.appendChild(label);
+      first = false;
+    }
+    node.appendChild(document.createTextNode(p));
+    el.appendChild(node);
+  });
+}
+
+function fillOption(el, text) {
+  el.textContent = "";
+  if (isCode(text)) {
+    const pre = document.createElement("pre");
+    pre.className = "code";
+    pre.textContent = text;
+    el.appendChild(pre);
+  } else {
+    el.textContent = text;
+  }
+}
+
+// ============================================================
+// 1. JOINING
+// ============================================================
+$("joinBtn").onclick = async () => {
+  if (joining) return;                           // a second click while waiting must not join twice
+  joining = true;
+  $("joinBtn").disabled = true; $("joinBtn").textContent = "Joining...";
+  $("joinError").textContent = "";
+  try {
+    const problem = configProblem();                             // a config.js that is not filled in is explained first
+    if (problem) { $("joinError").textContent = problem; return; }
+    if (!$("group").value) { $("joinError").textContent = "Please choose your group."; return; }
+    // PHASE A: if the server says "busy" (many students joining at once), wait a random 1-4 seconds and try again by itself.
+    let data;
+    for (let attempt = 0; attempt < 15; attempt++) {
+      data = await api({ action: "join", group: $("group").value, password: $("pw").value, first: $("first").value, last: $("last").value });
+      if (!data.busy) break;
+      $("joinError").textContent = "Many students are joining at the same time. Please wait, trying again...";
+      await sleep(1000 + Math.random() * 3000);
+    }
+    if (!data.ok) { $("joinError").textContent = data.error; return; }
+    $("joinError").textContent = "";
+    token = data.token;
+    store.set("token", token);
+    $("pw").value = "";
+    info = null; loadInfo();                     // the test details now belong to the group that was opened
+    startPolling();
+  } catch (e) {
+    $("joinError").textContent = e.message;     // says what to check
+  } finally {
+    joining = false;
+    $("joinBtn").disabled = false; $("joinBtn").textContent = "Join";
+  }
+};
+
+// ---- The test details (shown in the waiting room, and in the top bar) ----
+async function loadInfo() {
+  for (let tries = 0; tries < 5 && !info; tries++) {
+    try {
+      const d = await api({ action: "info" });
+      if (d.ok && d.info) { info = d.info; showInfo(); return; }
+      if (!d.ok) return;                         // an older backend without this action: the page works without it
+    } catch (e) {
+      await sleep(2000);
+    }
+  }
+}
+
+// The group list of the join page comes from the Groups tab (G1, G2, G3 are there until the server answers).
+function fillGroups(names) {
+  if (!names || !names.length) return;
+  const sel = $("group"), keep = sel.value;
+  sel.textContent = "";
+  const first = document.createElement("option");
+  first.value = ""; first.textContent = "Choose your group";
+  sel.appendChild(first);
+  names.forEach(n => { const o = document.createElement("option"); o.value = n; o.textContent = n; sel.appendChild(o); });
+  sel.value = names.indexOf(keep) >= 0 ? keep : "";
+}
+
+function showInfo() {
+  const i = info;
+  fillGroups(i.groups);
+  const title = [i.course, i.title].filter(Boolean).join(" · ");
+  if (title) { $("brand").textContent = title; document.title = title; }
+  $("joinInfo").textContent = title;
+  $("joinInfo").classList.toggle("hidden", !title);
+
+  $("infoUni").textContent = i.university || "";
+  $("infoFac").textContent = [i.faculty, i.department].filter(Boolean).join(" · ");
+  $("infoCourse").textContent = i.course || "";
+  $("infoTitle").textContent = i.title || "";
+  $("chipQ").textContent = i.questions + (i.questions === 1 ? " question" : " questions");
+  $("chipQ").classList.toggle("hidden", !i.questions);          // no group open yet: no number to show
+  $("chipT").textContent = i.minutes + " minutes";
+  $("chipP").textContent = i.points + " points";
+  const list = $("infoList");
+  list.textContent = "";
+  i.instructions.forEach(t => { const li = document.createElement("li"); li.textContent = t; list.appendChild(li); });   // textContent: never read as HTML
+  $("infoCard").classList.remove("hidden");
+}
+
+// ---- The schema of this group (only students who joined can read it) ----
+async function loadSchema() {
+  if (schemaLoaded || loadingSchema || !token) return;
+  loadingSchema = true;
+  $("schemaMsg").textContent = "Loading the schema...";
+  try {
+    for (let tries = 0; tries < 30 && token && !schemaLoaded; tries++) {
+      try {
+        const d = await api({ action: "sheet", token: token });
+        if (d.ok) {
+          schemaText = d.schema || ""; schemaGroup = d.group || ""; schemaLoaded = true;
+          showSchema();
+          return;
+        }
+        $("schemaMsg").textContent = d.error || "";             // an unknown ticket: the next poll sends the student back to the join screen
+        return;
+      } catch (e) {
+        $("schemaMsg").textContent = "Cannot load the schema yet. Trying again...";
+        await sleep(2000);
+      }
+    }
+  } finally {
+    loadingSchema = false;
+  }
+}
+
+function showSchema() {
+  const has = schemaText !== "";
+  $("schemaMsg").textContent = "";
+  $("schemaWait").textContent = $("schemaTest").textContent = schemaText;
+  $("schemaGroup").textContent = $("schemaGroup2").textContent = schemaGroup;
+  $("schemaCard").classList.toggle("hidden", !has);
+  $("waitGrid").classList.toggle("solo", !has);
+  $("schemaBtn").classList.toggle("hidden", !has);
+  if (!has) setSchemaOpen(false);
+  fitSchema();
+  $("groupChip").textContent = schemaGroup ? "Group " + schemaGroup : "";
+  $("groupChip").classList.toggle("hidden", !schemaGroup);
+}
+
+function setSchemaOpen(open) {
+  schemaOpen = open && schemaText !== "";
+  $("schemaPanel").classList.toggle("hidden", !schemaOpen);
+  $("testLayout").classList.toggle("withschema", schemaOpen);
+  fitSchema();
+  $("schemaBtn").setAttribute("aria-expanded", schemaOpen ? "true" : "false");
+  $("schemaBtn").textContent = schemaOpen ? "Hide schema" : "Schema";
+}
+$("schemaBtn").onclick = () => { if (schemaLoaded) setSchemaOpen(!schemaOpen); else loadSchema(); };
+$("schemaClose").onclick = () => setSchemaOpen(false);
+
+// The schema is laid out in columns, so a wrapped line would spoil it. Choose the text size at which its longest
+// line just fits the box (never below 11 px or above 21 px). A- and A+ then scale from there.
+function fitSchema() {
+  if (!schemaText) return;
+  const longest = schemaText.split("\n").reduce((m, l) => Math.max(m, l.length), 1);
+  ["schemaWait", "schemaTest"].forEach(id => {
+    const pre = $(id);
+    if (!pre.clientWidth) return;                                // hidden, or not laid out yet
+    const cs = getComputedStyle(pre);
+    const inner = pre.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+    const fit = inner / (longest * 0.61);                        // a monospace letter is about 0.61 times the text size wide
+    pre.style.fontSize = (Math.max(11, Math.min(fit, 21)) * schemaZoom).toFixed(1) + "px";
+  });
+}
+window.addEventListener("resize", fitSchema);
+
+document.querySelectorAll(".zoom").forEach(b => {
+  b.onclick = () => {
+    schemaZoom = Math.min(1.8, Math.max(0.7, schemaZoom * (Number(b.dataset.zoom) > 0 ? 1.15 : 1 / 1.15)));
+    fitSchema();
+  };
+});
+
+// ============================================================
+// 2. ASKING THE SERVER WHAT IS HAPPENING (every few seconds)
+// ============================================================
+function startPolling() { ready = false; show("wait"); loadSchema(); poll(); }
+
+async function poll() {
+  const startedAt = Date.now();
+  try {
+    const data = await api({ action: "poll", token: token, fs: document.fullscreenElement ? "1" : "0" });
+    if (!data.ok) { sessionLost(data.error); return; }       // stop polling
+    server = { startAt: data.startAt, endAt: data.endAt, released: data.released,
+               locked: data.locked, submitted: data.submitted, result: data.result };
+    $("whoBar").textContent = $("who").textContent = data.first + " " + data.last;
+    $("net").textContent = "Connected";
+    if (data.locked) { lockedLocal = true; lockConfirmed = true; lockConfirmedAt = Date.now(); }
+    // Unlocked by the teacher: only believe a poll that STARTED after the server confirmed the lock.
+    if (lockedLocal && lockConfirmed && startedAt > lockConfirmedAt && !data.locked) canResume = true;
+    ready = true;
+  } catch (e) {
+    $("net").textContent = "Connection problem, retrying...";   // keep trying
+  }
+  pollTimer = setTimeout(poll, POLL_MS + Math.random() * 1000);   // a random extra second: 30 laptops do not ask at the same instant
+}
+
+// The teacher pressed Reset or opened another group (or the ticket is unknown): start again from the join screen.
+function sessionLost(message) {
+  token = null; store.remove("token");
+  ready = false; paper = null; answers = []; cur = 0;
+  submittedLocal = testActive = lockedLocal = lockConfirmed = canResume = false;
+  clearTimeout(autoSubmitTimer); autoSubmitTimer = null;         // PHASE A: forget a pending auto-submit
+  server = { startAt: 0, endAt: 0, released: false, locked: false, submitted: false, result: null };
+  schemaText = schemaGroup = ""; schemaLoaded = false; setSchemaOpen(false);
+  $("schemaCard").classList.add("hidden"); $("schemaBtn").classList.add("hidden");
+  $("groupChip").classList.add("hidden"); $("whoBar").textContent = "";
+  $("group").value = "";                                         // the next join starts with "Choose your group"
+  info = null; loadInfo();
+  show("join");
+  $("joinError").textContent = message;
+}
+
+// ============================================================
+// 3. DECIDING WHAT TO SHOW (4 times a second)
+// The clock decides, not the polling: once we know startAt, every
+// laptop switches screens at the same server time.
+// ============================================================
+function render() {
+  if (!ready) return;
+  const now = serverNow();
+  if (server.released) { showResult(); return; }
+  if (!server.startAt) { show("wait"); return; }
+  if (now < server.startAt) {
+    $("count").textContent = Math.ceil((server.startAt - now) / 1000);
+    show("countdown");
+    return;
+  }
+  // the test has started
+  if (submittedLocal || server.submitted) { show("done"); return; }
+  if (now >= server.endAt) { timeIsUp(); return; }
+  if (lockedLocal) { showLocked(); return; }
+  if (!paper) { show("load"); loadPaper(); return; }
+
+  show("test");
+  if (!testActive) {                                           // first moment of the test (or after an unlock)
+    testActive = true;
+    if (!document.fullscreenElement) { lockNow("Not in fullscreen"); return; }
+  }
+  const left = server.endAt - now;
+  $("timer").textContent = mmss(left);
+  $("timer").className = "pill" + (left <= 60000 ? " low" : left <= 300000 ? " warn" : "");
+}
+setInterval(render, 250);
+
+function showResult() {
+  show("result");
+  if (!exitedFs && document.fullscreenElement && document.exitFullscreen) { exitedFs = true; document.exitFullscreen().catch(() => {}); }
+  const r = server.result;
+  $("resultNote").classList.add("hidden");
+  if (!r) {
+    $("resultScore").textContent = "-";
+    $("resultPct").textContent = "Your results were released. Please ask your teacher.";
+    return;
+  }
+  const num = x => String(Math.round(100 * x) / 100);
+  const grade = r.grade !== undefined ? r.grade : r.score;      // an older backend sends only the score
+  const points = r.points !== undefined ? r.points : r.outOf;
+  $("resultScore").textContent = num(grade) + " / " + num(points);
+  $("resultPct").textContent = r.outOf ? r.score + " of " + r.outOf + " questions fully correct (" + Math.round(100 * r.score / r.outOf) + "%)" : "";
+  if (String(r.status).indexOf("Left") === 0) {
+    $("resultNote").textContent = "You left the test page, so your grade is 0. Please talk to your teacher.";
+    $("resultNote").classList.remove("hidden");
+  }
+}
+
+function timeIsUp() {
+  testActive = false;
+  if (lockedLocal) {                                            // locked students cannot submit
+    show("done");
+    $("doneNote").textContent = "Time is up. Your test was locked, so your teacher will decide.";
+    return;
+  }
+  // PHASE A: 120 phones reach the end at the same second. Each one waits a random 0-5 seconds before sending
+  // its final answers (the server accepts them for 15 seconds after the end), so the server is not hit all at once.
+  if (autoSubmitTimer) return;
+  autoSubmitTimer = setTimeout(submitNow, Math.random() * 5000);
+}
+let autoSubmitTimer = null;
+
+// ============================================================
+// 4. LOADING MY QUESTIONS (once the test has started)
+// ============================================================
+async function loadPaper() {
+  if (loadingPaper) return;
+  loadingPaper = true;
+  loadSchema();                                                 // in case it did not arrive in the waiting room
+  try {
+    for (let tries = 0; tries < 200 && token; tries++) {
+      try {
+        const d = await api({ action: "questions", token: token });
+        if (d.ok) { startPaper(d); return; }
+        if (d.locked) { lockedLocal = true; lockConfirmed = true; lockConfirmedAt = Date.now(); canResume = false; return; }
+        if (d.error && d.error.indexOf("not started") >= 0) { await sleep(500); continue; }   // our clock is a hair ahead: try again
+        $("loadMsg").textContent = d.error;
+        return;
+      } catch (e) {
+        await sleep(1000);
+      }
+    }
+  } finally {
+    loadingPaper = false;
+  }
+}
+
+function startPaper(d) {
+  paper = d.questions;
+  answers = paper.map((_, i) => {
+    const c = (d.saved || "").charAt(i);                        // after a refresh: get my earlier answers back
+    return c === "" || c === "-" ? null : parseInt(c, 32);     // a bit mask: which options are ticked
+  });
+  if (d.submitted) submittedLocal = true;
+  seq = Math.max(seq, d.seq || 0);                              // carry on numbering my saves from where the server is, so new answers are not taken for old ones
+  const grid = $("grid");
+  grid.textContent = "";
+  paper.forEach((_, i) => {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "gbtn"; b.textContent = i + 1;
+    b.setAttribute("aria-label", "Question " + (i + 1));
+    b.onclick = () => showQuestion(i);
+    grid.appendChild(b);
+  });
+  showQuestion(0);
+}
+
+// ============================================================
+// 5. THE QUESTION ON SCREEN
+// ============================================================
+function showQuestion(i) {
+  cur = i;
+  const q = paper[i];
+  fillQuestion($("qText"), i + 1, q.text);
+  const box = $("options");
+  box.textContent = "";
+  const mask = answers[i] || 0;
+  q.options.forEach((text, k) => {
+    const ticked = !!((mask >> k) & 1);
+    const label = document.createElement("label");
+    label.className = "opt" + (ticked ? " selected" : "");
+    const input = document.createElement("input");
+    input.type = "checkbox"; input.value = k; input.checked = ticked;
+    input.onchange = () => toggle(k);
+    const letter = document.createElement("span");
+    letter.className = "letter"; letter.textContent = LETTERS[k];
+    const t = document.createElement("span");
+    t.className = "optText"; fillOption(t, text);
+    const tick = document.createElement("span");
+    tick.className = "tick"; tick.setAttribute("aria-hidden", "true");
+    label.append(input, letter, t, tick);
+    box.appendChild(label);
+  });
+  $("prevBtn").disabled = i === 0;
+  $("nextBtn").disabled = i === paper.length - 1;
+  refreshProgress();
+}
+
+// Tick or untick option k of the question on screen. answers[i] is a bit mask (null = nothing ticked).
+function toggle(k) {
+  const mask = (answers[cur] || 0) ^ (1 << k);
+  answers[cur] = mask === 0 ? null : mask;
+  [...$("options").children].forEach((el, idx) => {
+    const on = !!((mask >> idx) & 1);
+    el.classList.toggle("selected", on);
+    el.querySelector("input").checked = on;
+  });
+  refreshProgress();
+  scheduleSave();
+}
+
+function answeredCount() { return answers.filter(a => a !== null).length; }
+
+function refreshProgress() {
+  $("qCount").textContent = "Question " + (cur + 1) + " of " + paper.length + " · " + answeredCount() + " answered";
+  $("progressFill").style.width = (100 * answeredCount() / paper.length) + "%";
+  [...$("grid").children].forEach((b, i) => {
+    b.classList.toggle("answered", answers[i] !== null);
+    b.classList.toggle("current", i === cur);
+  });
+}
+
+$("prevBtn").onclick = () => { if (cur > 0) showQuestion(cur - 1); };
+$("nextBtn").onclick = () => { if (paper && cur < paper.length - 1) showQuestion(cur + 1); };
+
+document.addEventListener("keydown", e => {
+  if (!paper || !testActive || e.ctrlKey || e.altKey || e.metaKey) return;
+  if (!$("modal").classList.contains("hidden")) return;
+  const key = e.key.toLowerCase();
+  const k = "abcde".indexOf(key) >= 0 ? "abcde".indexOf(key) : "12345".indexOf(key);
+  if (k >= 0 && k < paper[cur].options.length) { toggle(k); e.preventDefault(); }
+  else if (key === "n" && cur < paper.length - 1) { showQuestion(cur + 1); e.preventDefault(); }
+  else if (key === "p" && cur > 0) { showQuestion(cur - 1); e.preventDefault(); }
+  else if (key === "s" && schemaLoaded && schemaText) { setSchemaOpen(!schemaOpen); e.preventDefault(); }
+});
+
+// ============================================================
+// 6. SAVING AND SUBMITTING
+// ============================================================
+// One character per question: "-" = nothing ticked, otherwise the mask in base 32 (0-9 a-v). All five options ticked = "v".
+const answersString = () => answers.map(a => (a === null ? "-" : a.toString(32))).join("");
+
+function scheduleSave() {                                       // wait 0.4 s so quick clicks go out as one request
+  dirty = true;
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(flushSave, 400);
+}
+
+async function flushSave() {
+  if (saving) return;
+  saving = true;
+  try {
+    while (dirty && !submittedLocal && !lockedLocal) {
+      dirty = false;
+      try {
+        const d = await api({ action: "save", token: token, a: answersString(), seq: ++seq });
+        if (!d.ok && (d.locked || d.released)) break;
+      } catch (e) {
+        dirty = true;                                           // no connection: try again in a moment
+        await sleep(1000 + Math.random() * 1500);
+      }
+    }
+  } finally {
+    saving = false;
+  }
+}
+
+$("submitBtn").onclick = () => {
+  const missing = paper.length - answeredCount();
+  $("modalText").textContent = (missing > 0
+    ? "You have " + missing + " unanswered question" + (missing > 1 ? "s" : "") + ". Unanswered questions score 0. "
+    : "You answered every question. ") + "After you submit, you cannot change your answers.";
+  $("modal").classList.remove("hidden");
+};
+$("modalCancel").onclick = () => $("modal").classList.add("hidden");
+$("modalOk").onclick = () => submitNow();
+
+async function submitNow() {
+  if (submittedLocal) return;
+  submittedLocal = true;
+  testActive = false;
+  $("modal").classList.add("hidden");
+  show("done");
+  $("doneNote").textContent = "Sending your answers...";
+  for (;;) {
+    try {
+      const d = await api({ action: "submit", token: token, a: answersString(), seq: ++seq });
+      $("doneNote").textContent = d.ok ? "Your answers were received." : (d.error || "Your answers could not be sent.");
+      return;
+    } catch (e) {
+      $("doneNote").textContent = "Connection problem. Keep this page open: trying again...";
+      await sleep(1000 + Math.random() * 2000);                  // PHASE A: random pause, so retries do not all land together
+    }
+  }
+}
+
+// ============================================================
+// 7. FULLSCREEN, AND LEAVING THE PAGE
+// ============================================================
+$("fsBtn").onclick = () => {
+  const el = document.documentElement;
+  if (el.requestFullscreen) el.requestFullscreen().catch(() => {});
+};
+
+function updateFsBadge() {
+  const on = !!document.fullscreenElement;
+  $("fsState").textContent = on ? "Fullscreen: ON" : "Fullscreen: OFF";
+  $("fsState").className = "badge " + (on ? "" : "bad");
+  $("waitBox").className = "waitbox " + (on ? "on" : "off");
+  $("waitMsg").textContent = on
+    ? "You are in fullscreen. Copy the schema, then wait for your teacher to start the test. Do not leave this page."
+    : "Click Enter fullscreen to get ready. You must be in fullscreen when the test starts.";
+  $("fsBtn").classList.toggle("hidden", on);
+}
+document.addEventListener("fullscreenchange", () => {
+  updateFsBadge();
+  if (!document.fullscreenElement) leave("Left fullscreen");
+});
+document.addEventListener("visibilitychange", () => { if (document.hidden) leave("Switched tab or minimised"); });
+window.addEventListener("blur", () => {                         // clicked another window: wait 0.4 s in case focus comes straight back
+  setTimeout(() => { if (!document.hasFocus()) leave("Clicked outside the test page"); }, 400);
+});
+
+function leave(reason) { if (testActive) lockNow(reason); }
+
+// Lock this page at once, then tell the server (and keep trying until it hears).
+function lockNow(reason) {
+  if (lockedLocal || submittedLocal || server.released) return;
+  testActive = false;
+  lockedLocal = true; lockConfirmed = false; canResume = false;
+  $("modal").classList.add("hidden");
+  showLocked();
+  reportLock(reason);
+}
+
+async function reportLock(reason) {
+  while (lockedLocal && !lockConfirmed && token) {
+    try {
+      const d = await api({ action: "lock", token: token, reason: reason });
+      if (d.ok) { lockConfirmed = true; lockConfirmedAt = Date.now(); return; }
+      // PHASE A fix: before, any error answer (for example "server busy") ended the loop and the violation was never reported.
+      // Only an unknown ticket stops it (the next poll sends the student back to the join screen).
+      if (d.error === "Your session is no longer valid. Please join again.") return;
+      await sleep(1000 + Math.random() * 1500);
+    } catch (e) {
+      await sleep(1000 + Math.random() * 1500);                 // no connection: try again
+    }
+  }
+}
+
+function showLocked() {
+  show("locked");
+  $("resumeBox").classList.toggle("hidden", !canResume);
+  $("lockedTitle").textContent = canResume ? "Your teacher unlocked your test" : "Your test is locked";
+  $("lockedText").textContent = canResume
+    ? "Your answers are kept. Click Continue to go back to the test. The timer did not stop."
+    : "You left the test page. Raise your hand and wait for your teacher. Do not close this page.";
+}
+
+$("resumeBtn").onclick = async () => {
+  $("resumeMsg").textContent = "";
+  try { await document.documentElement.requestFullscreen(); } catch (e) {}
+  if (!document.fullscreenElement) { $("resumeMsg").textContent = "Fullscreen is required to continue. Please try again."; return; }
+  lockedLocal = false; lockConfirmed = false; canResume = false;
+  if (dirty || paper) scheduleSave();                           // send any answers that were waiting
+};
+
+// ============================================================
+// START
+// ============================================================
+loadInfo();                                                     // course, points and instructions (not needed to join)
+updateFsBadge();
+if (token) {
+  startPolling();                                               // a refresh keeps the student in
+} else {
+  show("join");
+  $("joinError").textContent = configProblem();                 // tells you at once if config.js is not filled in
+}
+</script>
+</body>
+</html>

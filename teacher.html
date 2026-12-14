@@ -1,0 +1,446 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Teacher panel</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="topbar">
+  <span class="brand">Teacher panel</span>
+  <span class="topright">
+    <span id="groupChip" class="badge hidden"></span>
+    <span id="net" class="error"></span>
+  </span>
+</header>
+
+<main>
+
+  <!-- Login (a card in the middle, like the student's join screen) -->
+  <section id="login" class="wrap">
+    <div class="card">
+      <h1>Teacher panel</h1>
+      <p class="muted">Enter your teacher password: the one you typed in the Settings tab of your Sheet, on the teacher_password line.</p>
+      <div class="field"><label for="pw">Teacher password</label><input id="pw" type="password" autocomplete="off"></div>
+      <button id="openBtn" class="btn primary block">Open</button>
+      <p id="loginError" class="error" role="alert" style="margin-top:12px"></p>
+    </div>
+  </section>
+
+  <!-- The panel: the whole window -->
+  <section id="panel" class="page hidden">
+
+    <div id="lockBanner" class="banner warn hidden" role="alert"></div>
+    <div id="releaseBanner" class="banner ok hidden"></div>
+
+    <div class="card">
+      <h2>Which group takes the test?</h2>
+      <div id="picker" class="picker"></div>
+      <p id="pickHint" class="muted"></p>
+    </div>
+
+    <div class="card">
+      <p id="status" class="status"></p>
+      <div class="tiles">
+        <div class="tile"><b id="joined">0</b><span>Joined</span></div>
+        <div class="tile"><b id="online">0</b><span>Online</span></div>
+        <div class="tile"><b id="fsCount">0</b><span>In fullscreen</span></div>
+        <div class="tile"><b id="submittedCount">0</b><span>Submitted</span></div>
+        <div class="tile"><b id="lockedCount">0</b><span>Locked</span></div>
+      </div>
+      <p id="bank" class="muted"></p>
+      <div class="actions-row">
+        <button id="startBtn" class="btn primary">Start the test</button>
+        <button id="releaseBtn" class="btn">Release grades now</button>
+        <button id="recheckBtn" class="btn">Check questions</button>
+        <button id="resetBtn" class="btn danger">Reset this group</button>
+      </div>
+      <div class="actions-row" style="margin-top:14px">
+        <button id="saveBtn" class="btn">Save point now</button>
+        <button id="restoreBtn" class="btn">Restore from save point</button>
+      </div>
+      <p id="saveInfo" class="muted small"></p>
+    </div>
+
+    <div class="card">
+      <h2>Students</h2>
+      <ul id="list" class="students"></ul>
+      <p id="empty" class="muted"></p>
+    </div>
+
+  </section>
+</main>
+
+<script src="config.js"></script>
+<script src="common.js"></script>
+<script>
+let pw = store.get("teacherPw");                // forgotten when you close the tab
+let data = null;                                // the last answer from the server
+let timer = null;                               // the one pending "ask again" timer
+let bank = null;                                // the last check of the Bank tab (every group)
+let finalizing = false, savingPages = false, pagesError = "", lastReleaseTry = 0;
+let knownLocks = {};                            // id -> true, to beep only for NEW locks
+let saveNote = "", saveNoteUntil = 0;           // the answer to the last click on Save point / Restore, shown for 10 seconds
+
+// ============================================================
+// LOGIN
+// ============================================================
+$("openBtn").onclick = () => {
+  pw = $("pw").value;
+  store.set("teacherPw", pw);
+  $("loginError").textContent = "";
+  refresh();
+};
+$("pw").addEventListener("keydown", e => { if (e.key === "Enter") $("openBtn").click(); });
+
+// ============================================================
+// ASK THE SERVER FOR THE LIST, AGAIN AND AGAIN
+// ============================================================
+async function refresh() {
+  clearTimeout(timer);
+  try {
+    const d = await api({ action: "who", teacherPassword: pw });
+    if (!d.ok) {                                // wrong password: back to login
+      pw = null;
+      store.remove("teacherPw");
+      $("panel").classList.add("hidden");
+      $("login").classList.remove("hidden");
+      $("loginError").textContent = d.error;
+      return;                                   // stop asking
+    }
+    const firstTime = data === null;
+    data = d;
+    $("login").classList.add("hidden");
+    $("panel").classList.remove("hidden");
+    $("net").textContent = "";
+    if (firstTime) checkBank();
+    drawAll();
+    autoActions();
+  } catch (e) {
+    if ($("panel").classList.contains("hidden")) $("loginError").textContent = e.message;   // still on the login screen: say what to check
+    else $("net").textContent = "Connection problem, retrying...";
+  }
+  clearTimeout(timer);                          // never more than one timer waiting
+  timer = setTimeout(refresh, TEACHER_POLL_MS);
+}
+
+async function checkBank() {
+  try {
+    bank = await api({ action: "check", teacherPassword: pw });
+  } catch (e) {
+    bank = null;
+  }
+  drawAll();
+}
+
+// The check of one group: { group, count, perStudent, schema, problems, ready }, or null.
+const bankOf = name => (bank && bank.ok && bank.groups ? bank.groups.find(g => g.group === name) : null) || null;
+
+// ============================================================
+// THINGS THE PAGE DOES BY ITSELF
+// ============================================================
+function autoActions() {
+  if (!data || !data.startAt) return;
+  const now = serverNow();
+  const nobodyLocked = data.lockedCount === 0;
+
+  // Everyone submitted, or time is up (plus 10 s for slow laptops), nobody locked: release the grades.
+  const allDone = data.count > 0 && data.submittedCount === data.count;
+  const timeUp = now >= data.endAt + 10000;
+  if (!data.released && !finalizing && nobodyLocked && (allDone || timeUp) && Date.now() - lastReleaseTry > 8000) {
+    lastReleaseTry = Date.now();                 // if the server says "not yet", do not ask again for 8 seconds
+    runRelease(false);
+  }
+
+  // Grades are out: save the answer pages in Drive (once).
+  if (data.released && !data.pagesUrl && !savingPages && !pagesError) runPages();
+}
+
+async function runRelease(force) {
+  finalizing = true;
+  try {
+    const d = await api({ action: "release", teacherPassword: pw, force: force ? "1" : "0" });
+    if (!d.ok && !d.busy) { $("net").textContent = d.error; }
+  } catch (e) {
+    $("net").textContent = e.message;
+  }
+  finalizing = false;
+  refresh();
+}
+
+async function runPages() {
+  savingPages = true; pagesError = "";
+  drawAll();
+  try {
+    const d = await api({ action: "pages", teacherPassword: pw });
+    if (!d.ok && !d.busy) pagesError = d.error;
+  } catch (e) {
+    pagesError = e.message;
+  }
+  savingPages = false;
+  refresh();
+}
+
+// ============================================================
+// DRAWING
+// ============================================================
+const isReady = s => s.online && s.fullscreen;
+const testRunning = () => !!data && !!data.startAt && !data.released;     // a group's test is under way: no switching now
+
+function drawAll() {
+  if (!data) return;
+  drawPicker();
+  drawTiles();
+  drawList();
+  drawBanners();
+  drawStatus();
+}
+
+// G1 / G2 / G3: one button each. The open group is highlighted.
+function drawPicker() {
+  const box = $("picker");
+  box.textContent = "";
+  (data.groups || []).forEach(name => {
+    const g = bankOf(name);
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "gpick" + (name === data.group ? " open" : "") + (g && !g.ready ? " bad" : "");
+    b.disabled = testRunning() && name !== data.group;
+    const big = document.createElement("b");
+    big.textContent = name;                                    // textContent: never read as HTML
+    const small = document.createElement("span");
+    small.textContent = !g ? "" : !g.ready ? "Problem in the Bank tab" : g.count + " questions";
+    if (name === data.group) small.textContent = "OPEN" + (small.textContent ? " · " + small.textContent : "");
+    b.append(big, small);
+    b.onclick = () => pickGroup(name);
+    box.appendChild(b);
+  });
+  $("groupChip").textContent = data.group ? "Open: " + data.group : "";
+  $("groupChip").classList.toggle("hidden", !data.group);
+
+  $("pickHint").textContent =
+    testRunning()      ? "A test is under way. When the grades are released you can choose the next group." :
+    data.released      ? "Grades released. Choose the next group when you are ready." :
+    !data.group        ? "Choose the group that takes the test now. Its students join with the password of that group." :
+                         "Group " + data.group + " is open. Write its password on the board. Students of other groups cannot join.";
+}
+
+function pickGroup(name) {
+  if (!data || name === data.group || testRunning()) return;
+  if (data.count > 0 && !data.released) {
+    const msg = data.count + " student(s) are waiting in group " + data.group + ". Open " + name +
+      " instead? They will be disconnected and must join again with the " + name + " password.";
+    if (!confirm(msg)) return;
+  }
+  pagesError = ""; knownLocks = {};
+  act({ action: "setgroup", group: name });
+}
+
+function drawTiles() {
+  $("joined").textContent = data.count;
+  $("online").textContent = data.online;
+  $("fsCount").textContent = data.students.filter(s => s.online && s.fullscreen).length;
+  $("submittedCount").textContent = data.submittedCount;
+  $("lockedCount").textContent = data.lockedCount;
+
+  const g = bankOf(data.group);
+  let text = "", bad = false;
+  if (!bank) text = "";
+  else if (!bank.ok) { text = bank.error; bad = true; }
+  else if (g) {
+    if (g.ready) {
+      text = "Group " + g.group + ": " + g.count + " questions. " +
+        (g.perStudent === g.count ? "Every student gets all of them" : "Each student gets " + g.perStudent + " of them at random") +
+        ", in a different order, with the options shuffled." + (g.schema ? " Schema: yes." : " No schema for this group.");
+    } else {
+      text = "Fix the Bank tab, then click Check questions: " + g.problems[0]; bad = true;
+    }
+  } else if (!bank.ready) {
+    const first = bank.groups.find(x => !x.ready);
+    text = "Fix the Bank tab, then click Check questions: " + (first && first.problems[0] || bank.problems[0]); bad = true;
+  } else {
+    text = "All groups are ready: " + bank.groups.map(x => x.group + " " + x.count + " questions").join(", ") + ".";
+  }
+  $("bank").textContent = text;
+  $("bank").className = bad ? "error" : "muted";
+}
+
+function drawList() {
+  const sorted = [...data.students].sort((a, b) =>
+    (b.locked - a.locked) || (isReady(a) - isReady(b)) || a.last.localeCompare(b.last));
+  const ul = $("list");
+  ul.textContent = "";
+  $("empty").classList.toggle("hidden", data.students.length > 0);
+  $("empty").textContent = data.group
+    ? "Nobody has joined yet. Write the password of group " + data.group + " on the board."
+    : "Choose a group above first. Then write its password on the board.";
+
+  sorted.forEach(s => {
+    const li = document.createElement("li");
+    li.className = s.locked ? "locked" : (!data.startAt && !isReady(s)) ? "problem" : "";
+    const name = document.createElement("span");
+    name.className = "name";
+    name.textContent = s.first + " " + s.last;                // textContent: names are never read as HTML
+    const flags = document.createElement("span");
+    flags.className = "flags";
+    const add = (text, cls) => { const b = document.createElement("span"); b.className = "badge " + cls; b.textContent = text; flags.appendChild(b); };
+    add(s.online ? "online" : "OFFLINE", s.online ? "" : "bad");
+    add(s.fullscreen ? "fullscreen" : "NOT fullscreen", s.fullscreen ? "" : "bad");
+    if (s.submitted) add("submitted", "");
+    if (s.locked) {
+      add("LOCKED: " + s.lockReason, "warn");
+      const btn = document.createElement("button");
+      btn.className = "btn"; btn.type = "button"; btn.textContent = "Unlock";
+      btn.onclick = () => unlock(s.id);
+      flags.appendChild(btn);
+    }
+    li.append(name, flags);
+    ul.appendChild(li);
+  });
+}
+
+function drawBanners() {
+  const lb = $("lockBanner");
+  if (data.lockedCount > 0 && !data.released) {
+    lb.classList.remove("hidden");
+    lb.textContent = data.lockedCount + " student" + (data.lockedCount > 1 ? "s are" : " is") +
+      " locked. Unlock a student to let them continue, or release the grades: students still locked get 0.";
+  } else lb.classList.add("hidden");
+  beepForNewLocks();
+
+  const rb = $("releaseBanner");
+  if (data.released) {
+    rb.classList.remove("hidden");
+    rb.textContent = "";
+    rb.append("Grades released. They are in the Results tab of your Sheet and on every student's screen. ");
+    if (data.pagesUrl) {
+      const a = document.createElement("a");
+      a.href = data.pagesUrl; a.target = "_blank"; a.rel = "noopener"; a.textContent = "Open the answer pages in Drive";
+      rb.appendChild(a);
+    } else if (savingPages) rb.append("Saving the answer pages to Drive (about half a minute)...");
+    else if (pagesError) {
+      rb.append("The answer pages could not be saved: " + pagesError + " ");
+      const b = document.createElement("button");
+      b.className = "btn"; b.type = "button"; b.textContent = "Try again";
+      b.onclick = () => { pagesError = ""; runPages(); };
+      rb.appendChild(b);
+    }
+  } else rb.classList.add("hidden");
+}
+
+// The status line and the buttons, 4 times a second.
+function drawStatus() {
+  if (!data) return;
+  const now = serverNow();
+  let text;
+  if (!data.group)                 text = "No group is open yet. Choose G1, G2 or G3 above.";
+  else if (data.released)          text = "Group " + data.group + ": grades released.";
+  else if (!data.startAt)          text = "Group " + data.group + " is waiting. Press Start when everyone is ready.";
+  else if (now < data.startAt)     text = "Starting in " + Math.ceil((data.startAt - now) / 1000) + " s...";
+  else if (now < data.endAt)       text = "Group " + data.group + ": test running. Time left: " + mmss(data.endAt - now);
+  else                             text = "Group " + data.group + ": time is up. Waiting for the last answers...";
+  $("status").textContent = text;
+
+  const g = bankOf(data.group);
+  const canStart = !!data.group && !data.startAt && data.count > 0 && !(g && !g.ready);
+  $("startBtn").textContent = data.group ? "Start the test for " + data.group : "Start the test";
+  $("startBtn").disabled = !canStart;
+  $("releaseBtn").disabled = !data.startAt || data.released;
+  $("recheckBtn").disabled = !!data.startAt && !data.released;
+  $("resetBtn").disabled = !data.group;
+
+  const running = testRunning();
+  $("saveBtn").disabled = !running || savingPoint;
+  $("restoreBtn").disabled = !running || savingPoint;
+  $("saveInfo").textContent =
+    saveNote && Date.now() < saveNoteUntil ? saveNote :
+    running && data.savedAt ? "Last save point: " + clock(data.savedAt) + ". One is taken by itself about every 45 seconds while the test runs." :
+    running ? "A save point is taken by itself about every 45 seconds while the test runs." :
+    "Save points start with the test: they copy every student's answers into the Sheet, in case something goes wrong.";
+}
+setInterval(drawStatus, 250);
+
+const clock = ms => new Date(ms).toLocaleTimeString();
+let savingPoint = false;
+async function savePointAction(params, confirmText, describe) {
+  if (confirmText && !confirm(confirmText)) return;
+  savingPoint = true;
+  try {
+    const d = await api(Object.assign({ teacherPassword: pw }, params));
+    saveNote = d.ok ? describe(d) : (d.busy ? "The server is busy: try again in a moment." : d.error);
+  } catch (e) {
+    saveNote = e.message;
+  }
+  saveNoteUntil = Date.now() + 10000;
+  savingPoint = false;
+  refresh();
+}
+
+// A short beep when a student becomes locked, so you notice from across the room.
+function beepForNewLocks() {
+  let fresh = false;
+  const now = {};
+  data.students.forEach(s => { if (s.locked) { now[s.id] = true; if (!knownLocks[s.id]) fresh = true; } });
+  knownLocks = now;
+  if (!fresh) return;
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const osc = ctx.createOscillator(), gain = ctx.createGain();
+    osc.frequency.value = 880; gain.gain.value = 0.15;
+    osc.connect(gain); gain.connect(ctx.destination);
+    osc.start(); osc.stop(ctx.currentTime + 0.35);
+  } catch (e) { /* no sound available: the banner is still there */ }
+}
+
+// ============================================================
+// BUTTONS
+// ============================================================
+async function act(params) {
+  try {
+    const d = await api(Object.assign({ teacherPassword: pw }, params));
+    if (!d.ok && !d.busy) alert(d.error);
+  } catch (e) { alert(e.message); }
+  refresh();
+}
+
+$("startBtn").onclick = () => {
+  const notReady = data.students.filter(s => !isReady(s)).length;
+  if (notReady > 0 && !confirm(notReady + " student(s) are offline or not in fullscreen. Start anyway?")) return;
+  act({ action: "start" });
+};
+
+$("releaseBtn").onclick = () => {
+  const msg = data.lockedCount > 0
+    ? "Release the grades now? " + data.lockedCount + " locked student(s) will get 0, and students still working are stopped."
+    : "Release the grades now? Students who have not submitted are graded on the answers they have saved, and the test stops for everyone.";
+  if (confirm(msg)) runRelease(true);
+};
+
+$("recheckBtn").onclick = () => checkBank();
+
+$("saveBtn").onclick = () => savePointAction({ action: "savepoint" }, "", d =>
+  "Save point taken at " + clock(d.savedAt) + ": " + d.students + " students, " + d.withAnswers + " with answers, " + d.submitted + " submitted.");
+
+$("restoreBtn").onclick = () => savePointAction({ action: "restore" },
+  "Restore from the last save point? This only fills in what the server has forgotten (answers, submissions, locks). It never replaces anything newer.", d =>
+  "Restored: " + d.answers + " autosaved answers, " + d.submitted + " submissions and " + d.locks + " locks put back.");
+
+$("resetBtn").onclick = () => {
+  const note = testRunning() ? "A test is under way: Reset cancels it and no grades are made. The answers so far are kept in the Students tab (column saved_answers). To get grades, use Release grades instead.\n\n" : "";
+  if (!confirm(note + "Reset group " + data.group + "? Everyone is disconnected and the waiting room starts again for the same group. Names and grades already saved stay in your Sheet.")) return;
+  data = null; bank = null; pagesError = ""; knownLocks = {};
+  act({ action: "reset" });
+};
+
+function unlock(id) { act({ action: "unlock", id: id }); }
+
+// ============================================================
+// START
+// ============================================================
+$("loginError").textContent = configProblem();  // tells you at once if config.js is not filled in
+if (pw) refresh();                              // reopening the tab keeps you logged in
+</script>
+</body>
+</html>
